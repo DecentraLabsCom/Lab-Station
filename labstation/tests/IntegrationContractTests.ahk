@@ -48,6 +48,7 @@ try {
 
 try {
     winrmSource := FileRead(A_ScriptDir . "\..\system\WinRM.ahk", "UTF-8")
+    appSource := FileRead(A_ScriptDir . "\..\LabStation.ahk", "UTF-8")
     configureScript := LS_WinRM.BuildConfigureScript("LabGatewaySvc", "test-password")
     networkProfileQuery := LS_WinRM.BuildActivePublicNetworkProfileQuery()
     AssertContains("winrm", networkProfileQuery, "NetworkCategory -eq 'Public'", &errors)
@@ -62,6 +63,8 @@ try {
     AssertContains("winrm", configureScript, "$winrmSetting = '@{' + $Key", &errors)
     AssertContains("winrm", configureScript, "& winrm set $WinRMPath $winrmSetting", &errors)
     AssertContains("winrm", configureScript, "Certificate", &errors)
+    AssertContains("winrm", configureScript, "WinRM certificate SHA-256 fingerprint", &errors)
+    AssertContains("winrm", appSource, "Compare the SHA-256 certificate fingerprint in this log", &errors)
     AssertContains("winrm", winrmSource, "Get-WSManInstance -ResourceURI 'winrm/config/listener'", &errors)
     AssertContains("winrm", winrmSource, "CertificateThumbprint", &errors)
     ; The source contains literal AHK escape markers before PowerShell '$'.

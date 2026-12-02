@@ -5,9 +5,9 @@
 #SingleInstance Force
 
 ;@Ahk2Exe-SetName LabStation
-;@Ahk2Exe-SetVersion 3.10.1
-;@Ahk2Exe-SetFileVersion 3.10.1
-;@Ahk2Exe-SetProductVersion 3.10.1
+;@Ahk2Exe-SetVersion 3.11.0
+;@Ahk2Exe-SetFileVersion 3.11.0
+;@Ahk2Exe-SetProductVersion 3.11.0
 
 #Include core\Config.ahk
 #Include core\Logger.ahk
@@ -104,6 +104,8 @@ LabStationMain(args) {
             exitCode := LS_HandleRecoveryCommand(remaining)
         case "fmu-executor":
             exitCode := LS_HandleFmuExecutorCommand(remaining)
+        case "camera":
+            exitCode := LS_HandleCameraCommand(remaining)
         case "service-loop":
             LS_ServiceLoop()
             return 0
@@ -137,8 +139,23 @@ LS_ShowHelp() {
         "  LabStation.exe power [shutdown|hibernate] [--delay=0] [--reason=txt]" . "`n" .
         "  LabStation.exe recovery reboot-if-needed [--force] [--timeout=20]" . "`n" .
         "  LabStation.exe fmu-executor [start|stop|restart|status]" . "`n" .
+        "  LabStation.exe camera [devices|catalog|export|configure|configure-ip|status|start|stop|remove]" . "`n" .
         "  LabStation.exe energy audit [--json=path]" . "`n"
     LS_ShowMessage(text, "Lab Station", "OK")
+}
+
+LS_HandleCameraCommand(args) {
+    path := LAB_STATION_PROJECT_ROOT "\camera\Manage-Camera.ps1"
+    values := []
+    for value in args
+        values.Push("'" . StrReplace(value, "'", "''") . "'")
+    command := "& '" . StrReplace(path, "'", "''") . "' -CameraArguments @(" . LS_StrJoin(values, ", ") . ")"
+        . "`nexit $LASTEXITCODE"
+    result := LS_RunPowerShellCapture(command, "Manage camera", LAB_STATION_LONG_COMMAND_TIMEOUT_MS)
+    output := Trim(result["stdout"] . "`n" . result["stderr"])
+    if (output != "" && !LS_WriteStdout(output . "`n"))
+        LS_ShowMessage(output, "Lab Station Cameras")
+    return result["exitCode"] = 0 ? 0 : 2
 }
 
 LS_HandleWinRMCommand(args) {
@@ -147,7 +164,7 @@ LS_HandleWinRMCommand(args) {
         case "configure":
             pass := ""
             if (LS_WinRM.Configure("", &pass)) {
-                LS_ShowMessage("WinRM HTTPS configured on port 5986.`nUser: " . LS_WinRM.DefaultGatewayUser . "`nPassword: " . pass . "`nGateway must trust the station certificate thumbprint shown in the log.", "Lab Station", "OK Iconi")
+                LS_ShowMessage("WinRM HTTPS configured on port 5986.`nUser: " . LS_WinRM.DefaultGatewayUser . "`nPassword: " . pass . "`nCompare the SHA-256 certificate fingerprint in this log with Lab Manager before trusting it.", "Lab Station", "OK Iconi")
                 return 0
             } else {
                 LS_ShowMessage("WinRM HTTPS configuration failed. See the log for details.", "Lab Station", "OK Iconx")

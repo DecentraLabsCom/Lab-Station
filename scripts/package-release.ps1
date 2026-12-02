@@ -70,6 +70,11 @@ try {
         Copy-Item -LiteralPath $source -Destination (Join-Path $packageDirectory $name) -Force
     }
 
+    $cameraDirectory = Join-Path $packageDirectory 'camera'
+    New-Item -ItemType Directory -Path $cameraDirectory -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repositoryRoot 'camera\Manage-Camera.ps1') -Destination $cameraDirectory
+    Copy-Item -LiteralPath (Join-Path $repositoryRoot 'docs\usb-cameras.md') -Destination (Join-Path $cameraDirectory 'README.md')
+
     $appControlSource = Join-Path $distDirectory 'remote-app\AppControl.exe'
     if (-not (Test-Path -LiteralPath $appControlSource -PathType Leaf)) {
         throw "Release executable not found: $appControlSource"

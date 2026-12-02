@@ -74,7 +74,7 @@ assume that multiple remote accounts can safely use the Station concurrently.
 `winrm configure` establishes the HTTPS listener identity on Lab Station. It
 does not contact Lab Gateway and it does not install the certificate in a
 Gateway-wide trust store. The command exports the public certificate and logs
-both its path and thumbprint:
+its path, Windows thumbprint, and SHA-256 fingerprint:
 
 ```text
 C:\ProgramData\DecentraLabs\Lab Station\winrm-server.cer
@@ -88,13 +88,14 @@ The managed handoff is:
 3. Open the host card's `WinRM TLS trust` control. This control is the single
    entry point for loading, replacing, verifying, and removing trust for that
    host.
-4. Select `winrm-server.cer`, choose `Preview certificate`, and check the
-   subject, validity dates, SAN entries, and displayed fingerprints. Compare
-   the SHA-1 value with the thumbprint printed by Lab Station; approve the
-   SHA-256 value shown by the Gateway.
-5. Confirm the SHA-256 fingerprint and save the certificate. The Gateway
-   validates the certificate against the host before storing it and then uses
-   it for that host's subsequent WinRM sessions.
+4. Click `Retrieve from Station`. The Gateway reads the public certificate
+   from the configured WinRM TLS endpoint and previews its subject, validity,
+   SAN entries, and fingerprints. The retrieval probe does not trust or save
+   the certificate.
+5. Compare the SHA-256 fingerprint with the value printed by Lab Station.
+   Confirm it in Lab Manager and save. The Gateway fetches the certificate
+   again, checks that the fingerprint still matches, validates its identity
+   and dates, and then uses it for that host's subsequent WinRM sessions.
 6. Click `Verify connection` and confirm that a recent heartbeat is received.
 
 The default persistent layout is:
@@ -115,8 +116,9 @@ canonical PEM materialized by ops-worker for Requests/OpenSSL, and
 `metadata.json` contains fingerprints, SANs, validity, and audit metadata.
 The private key is never exported or stored.
 
-For bootstrap or recovery without the browser flow, copy only the public
-certificate to the matching host directory, then restart ops-worker or call
+For recovery when the station cannot be reached from the Gateway, upload only
+the public certificate through the host's `WinRM TLS trust` control, or copy
+it to the matching host directory and then restart ops-worker or call
 the protected reload endpoint:
 
 ```text
@@ -130,9 +132,9 @@ that the Gateway loaded the correct file. Re-running `winrm configure` can
 regenerate the station certificate and change its thumbprint; replace the
 host-specific trust through Lab Manager or repeat the manual copy. Do not
 copy a private key, disable TLS verification, or use `TrustedHosts` to bypass
-certificate validation. The current command contract has no automatic
-`winrm enroll` operation; station configuration remains independent of Gateway
-availability.
+certificate validation. Station configuration remains independent of Gateway
+availability; the Gateway-side retrieval requires the configured Station
+address and WinRM port to be reachable.
 
 ## 6. Direct WinRM diagnostics
 

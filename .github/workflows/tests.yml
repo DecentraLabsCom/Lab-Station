@@ -148,6 +148,10 @@ jobs:
         shell: powershell
         run: .\scripts\run-ahk-test.ps1 labstation\tests\WizardActionCallbacksTests.ahk
 
+      - name: Check USB and IP camera configuration
+        shell: powershell
+        run: .\scripts\test-camera-config.ps1
+
       - name: Run LabStation firewall manager tests
         shell: powershell
         run: .\scripts\run-ahk-test.ps1 labstation\tests\FirewallManagerTests.ahk

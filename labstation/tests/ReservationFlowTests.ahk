@@ -197,7 +197,7 @@ RunReservationFlowTests() {
         TestDisconnectReleaseStopsWhenAppControlCloseFails()
         TestReleaseTargetsOnlyRemoteLabUserSessions()
         TestReleaseSessionWithReboot()
-        TestReleaseSessionDefersRebootForLocalConsoleUser()
+        TestReleaseSessionClosesDedicatedLocalUserButKeepsLocalLabUser()
         TestReleaseFMUCleanupFailureBlocksReboot()
         TestReleaseSessionInventoryFailureIsRetryable()
         TestReleaseSessionFailureStillRecordsFailure()

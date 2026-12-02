@@ -376,7 +376,14 @@ $certificateDir = Join-Path $env:ProgramData 'DecentraLabs\Lab Station'
 New-Item -ItemType Directory -Path $certificateDir -Force | Out-Null
 $certificateExport = Join-Path $certificateDir 'winrm-server.cer'
 Export-Certificate -Cert $certificate -FilePath $certificateExport -Force | Out-Null
+$sha256 = [Security.Cryptography.SHA256]::Create()
+try {
+    $certificateSha256 = [BitConverter]::ToString($sha256.ComputeHash($certificate.RawData)).Replace('-', '')
+} finally {
+    $sha256.Dispose()
+}
 Write-Output ('WinRM certificate thumbprint: ' + $certificate.Thumbprint)
+Write-Output ('WinRM certificate SHA-256 fingerprint: ' + $certificateSha256)
 Write-Output ('WinRM certificate export: ' + $certificateExport)
 
 try {

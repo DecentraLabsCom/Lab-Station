@@ -16,3 +16,4 @@
 * [Heartbeat JSON schema (v3 and legacy v2)](docs/heartbeat-schema.md)
 * [Build, tests and verification](docs/development.md)
 * [FMU Executor](docs/fmu-executor.md)
+* [USB and private IP cameras](docs/usb-cameras.md)

@@ -74,6 +74,8 @@ try {
             Assert-Condition (-not ($entryNames -contains $name)) "Executable leaked outside Lab Station/: $name"
         }
         Assert-Condition ($entryNames -contains 'Lab Station/remote-app/AppControl.exe') 'Missing packaged Remote App launcher.'
+        Assert-Condition ($entryNames -contains 'Lab Station/camera/Manage-Camera.ps1') 'Missing packaged camera manager.'
+        Assert-Condition ($entryNames -contains 'Lab Station/camera/README.md') 'Missing packaged camera guide.'
         Assert-Condition (-not ($entryNames -contains 'Lab Station/AppControl.exe')) 'AppControl leaked outside remote-app/.'
         Assert-Condition ($entryNames -contains 'Lab Station/img/DecentraLabs.png') 'Missing packaged logo.'
         Assert-Condition ($entryNames -contains 'Lab Station/fmu-executor/runtime/FMUExecutor.exe') 'Missing packaged standalone FMU Executor.'

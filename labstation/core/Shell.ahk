@@ -96,7 +96,7 @@ LS_RunCommandCapture(command, description := "command", timeoutMs := 0) {
             Sleep 100
         }
         if (!timedOut) {
-            try exitCode := Trim(FileRead(exitPath, "UTF-8")) + 0
+            try exitCode := Trim(FileRead(exitPath, "UTF-8"), " `t`r`n") + 0
             catch
                 exitCode := 0
         }

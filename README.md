@@ -101,6 +101,7 @@ test, and release instructions are in
 | Shared local-use workstations | [Hybrid operations](docs/hybrid-operations.md) |
 | RemoteApp launch behavior | [AppControl](remote-app/README.md) and [Windows configuration](remote-app/windows-configuration.md) |
 | FMU Executor on Windows | [Station integration and package contents](docs/fmu-executor.md) |
+| USB and private IP video | [Camera setup and operation](docs/usb-cameras.md) |
 | Build and verification | [Development guide](docs/development.md) |
 
 For topics not covered by these guides, the

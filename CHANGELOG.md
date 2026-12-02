@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [3.11.0] - 2026-12-02
+
+### Added
+- Configure USB and private IP camera relays from the Station, then expose a
+  Gateway-ready source export without copying files manually.
+- Retrieve the public WinRM certificate from a configured Station in Lab
+  Manager, verify its SHA-256 fingerprint, and save host-specific TLS trust.
+
 ## [3.10.1] - 2026-11-21
 
 ### Fixed
