@@ -5,14 +5,20 @@ wizard for a station accessed through Lab Gateway and Guacamole RemoteApp.
 
 ## Gateway firewall scopes
 
-The setup wizard requires two separate source lists before it continues:
+The setup wizard asks for the Lab Gateway HTTPS address once and reads
+`/.well-known/lab-station-network.json` when the Gateway publishes an
+authoritative macvlan configuration. It validates the TLS certificate and the
+source lists before applying them. If the document is unreachable, invalid,
+untrusted, or marked non-authoritative, the wizard asks for the two source
+lists below:
 
 | Traffic | Destination on the station | Source to enter |
 | --- | --- | --- |
 | Guacamole RemoteApp | RDP over TCP `3389` | The address or CIDR that the station sees for Guacamole/`guacd` connections. This may be a Gateway or Docker host address after routing or NAT; it is not the browser user's public address. |
 | Lab Gateway operations | WinRM over HTTPS/TCP `5986` | The address or CIDR that the station sees for the Gateway operations worker. |
 
-Enter comma-separated IPv4 or IPv6 addresses and CIDR prefixes. The wizard
+Enter comma-separated IPv4 or IPv6 addresses and CIDR prefixes when manual
+fallback is needed. The wizard
 rejects an empty list, `Any`, and a `/0` prefix. Use the source as observed at
 the station, including any address translation between Gateway and station.
 If the route or Gateway address changes, run the setup wizard again and update

@@ -54,6 +54,55 @@ CheckNoNativeProbeAbort(path, &errors) {
 errors := []
 
 try {
+    password := LS_WinRMEnrollment.GeneratePassword()
+    if (!RegExMatch(password, "^W![0-9a-f]{64}$") || password == LS_WinRMEnrollment.GeneratePassword())
+        errors.Push("enrollment: generated WinRM password is malformed or repeats")
+    if InStr(LS_WinRM.BuildConfigureScript("LabGatewaySvc"), password)
+        errors.Push("enrollment: generated password must not be written to the PowerShell script")
+} catch as e {
+    errors.Push("enrollment: password generation failed - " . e.Message)
+}
+
+try {
+    enrollmentCode := ""
+    Loop 43
+        enrollmentCode .= "a"
+    parsedEnrollment := LS_WinRMEnrollment.ParseInput("gateway.example:8443|" . enrollmentCode)
+    if (parsedEnrollment["origin"] != "https://gateway.example:8443" || parsedEnrollment["code"] != enrollmentCode)
+        errors.Push("enrollment: Gateway origin and one-time code were not parsed as expected")
+    for invalidInput in [
+        "http://gateway.example|" . enrollmentCode,
+        "https://gateway.example/path|" . enrollmentCode,
+        "https://gateway.example|short",
+        "https://gateway.example|" . enrollmentCode . "|extra"
+    ] {
+        rejected := false
+        try LS_WinRMEnrollment.ParseInput(invalidInput)
+        catch
+            rejected := true
+        if (!rejected)
+            errors.Push("enrollment: unsafe code input was accepted")
+    }
+    target := LS_WinRMEnrollment.ParseTarget(Map("host", "station-1", "address", "192.168.10.17", "profile", "hybrid", "port", 5986))
+    if (target["address"] != "192.168.10.17")
+        errors.Push("enrollment: registered target was not retained")
+    for invalidTarget in [
+        Map("host", "bad host", "address", "192.168.10.17", "profile", "hybrid", "port", 5986),
+        Map("host", "station-1", "address", "192.168.10.17", "profile", "fmu-only", "port", 5986),
+        Map("host", "station-1", "address", "192.168.10.17", "profile", "hybrid", "port", 5985)
+    ] {
+        rejected := false
+        try LS_WinRMEnrollment.ParseTarget(invalidTarget)
+        catch
+            rejected := true
+        if (!rejected)
+            errors.Push("enrollment: invalid target metadata was accepted")
+    }
+} catch as e {
+    errors.Push("enrollment: input or target validation failed - " . e.Message)
+}
+
+try {
     serverSteps := LS_WizardServerSteps()
     CheckSteps("server", serverSteps, 9, &errors)
     if (serverSteps.Length > 0 && !InStr(StrLower(serverSteps[1]["label"]), "no autologon"))

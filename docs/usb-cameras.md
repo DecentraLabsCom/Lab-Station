@@ -14,13 +14,19 @@ directory. Open an elevated PowerShell in the Lab Station installation.
 ```powershell
 & .\LabStation.exe camera devices '--ffmpeg=C:\CameraTools\ffmpeg.exe'
 & .\LabStation.exe camera configure workbench '--device=USB Camera' `
-  '--station-ip=192.168.10.32' '--gateway-ip=192.168.10.10' `
+  '--gateway-address=https://lab.example.edu' `
   '--mediamtx=C:\CameraTools\mediamtx.exe' '--ffmpeg=C:\CameraTools\ffmpeg.exe'
 & .\LabStation.exe camera status workbench
 ```
 
-Use the DirectShow name printed by `camera devices`. Use the station's private
-address and the source address it actually sees for Gateway connections.
+Use the DirectShow name printed by `camera devices`. Camera setup reuses the
+Gateway HTTPS origin saved by the firewall
+wizard; pass `--gateway-address` to set or override it. The station reads the
+camera relay source from Gateway's trusted network document and uses the
+observed Station IP if it is assigned locally. If discovery cannot determine
+either address, setup asks for that value. Use `--station-ip` to choose another
+private address for RTSP and `--gateway-ip` for the source this Station actually
+sees, for example behind NAT. Pass both flags for manual non-interactive setup.
 The installer copies the executables and generates a new password for this
 camera. It restricts the RTSP firewall rule to the configured station and
 Gateway addresses. Keep this connection on the private lab network or a VPN.
@@ -66,15 +72,15 @@ the original video, so set resolution, FPS and bitrate on the camera.
 & .\LabStation.exe camera configure-ip bench-ip `
   '--source-file=C:\CameraTools\camera-low.url' `
   '--high-source-file=C:\CameraTools\camera-high.url' `
-  '--station-ip=192.168.10.32' '--gateway-ip=192.168.10.10' `
+  '--gateway-address=https://lab.example.edu' `
   '--mediamtx=C:\CameraTools\mediamtx.exe' '--port=8555'
 ```
 
 Omit `--high-source-file` for one profile. If using RTSPS with a
 self-signed certificate, supply its verified SHA-256 fingerprint as
 64 hexadecimal digits in `--source-fingerprint`. This mode needs only
-MediaMTX. The task listens on `--station-ip` and restricts reads to the
-configured Gateway source IP and credential.
+MediaMTX. The task listens on the selected Station IP and restricts reads to the
+discovered or manually supplied Gateway source IP and credential.
 
 Use the same `camera status`, `start`, `stop` and `remove` commands as for USB.
 In **Lab Manager → Cameras**, select the lab and click **Import and assign**

@@ -48,8 +48,10 @@ try {
 
 try {
     winrmSource := FileRead(A_ScriptDir . "\..\system\WinRM.ahk", "UTF-8")
+    firewallSource := FileRead(A_ScriptDir . "\..\system\FirewallManager.ahk", "UTF-8")
+    enrollmentSource := FileRead(A_ScriptDir . "\..\setup\WinRMEnrollment.ahk", "UTF-8")
     appSource := FileRead(A_ScriptDir . "\..\LabStation.ahk", "UTF-8")
-    configureScript := LS_WinRM.BuildConfigureScript("LabGatewaySvc", "test-password")
+    configureScript := LS_WinRM.BuildConfigureScript("LabGatewaySvc")
     networkProfileQuery := LS_WinRM.BuildActivePublicNetworkProfileQuery()
     AssertContains("winrm", networkProfileQuery, "NetworkCategory -eq 'Public'", &errors)
     AssertContains("winrm", networkProfileQuery, "IPv4Connectivity", &errors)
@@ -75,8 +77,32 @@ try {
     AssertNotContains("winrm", winrmSource, "[bool](Get-Item WSMan:\\localhost\\Service\\AllowUnencrypted", &errors)
     AssertContains("winrm", configureScript, "LabStation-WinRM-HTTPS", &errors)
     AssertNotContains("winrm", configureScript, "localport=5985", &errors)
+    AssertContains("winrm", configureScript, "DECENTRALABS_SETUP_WINRM_PASSWORD", &errors)
+    AssertContains("winrm", configureScript, "Remove-Item Env:\DECENTRALABS_SETUP_WINRM_PASSWORD", &errors)
+    AssertNotContains("winrm", configureScript, "test-password", &errors)
+    AssertContains("station-network", firewallSource, "/.well-known/lab-station-network.json", &errors)
+    AssertContains("station-network", firewallSource, "MaximumRedirection 0", &errors)
+    AssertContains("station-network", firewallSource, "sourceAddressesAuthoritative", &errors)
+    AssertContains("station-network", firewallSource, "ParseGatewayScopesResponse", &errors)
+    AssertContains("winrm-enrollment", enrollmentSource, "Disable redirection", &errors)
+    AssertContains("winrm-enrollment", enrollmentSource, "BCryptGenRandom", &errors)
+    AssertContains("winrm-enrollment", enrollmentSource, "X-Station-Enrollment-Code", &errors)
 } catch as e {
     errors.Push("winrm: contract threw - " . e.Message)
+}
+
+try {
+    cameraSource := FileRead(A_ScriptDir . "\..\..\camera\Manage-Camera.ps1", "UTF-8")
+    AssertContains("camera-network", cameraSource, "Get-GatewayCameraAddresses", &errors)
+    AssertContains("camera-network", cameraSource, "/.well-known/lab-station-network.json", &errors)
+    AssertContains("camera-network", cameraSource, "AllowAutoRedirect = " . Chr(36) . "false", &errors)
+    AssertContains("camera-network", cameraSource, "MaxResponseContentBufferSize = 65536", &errors)
+    AssertContains("camera-network", cameraSource, "sourceAddressesAuthoritative", &errors)
+    AssertContains("camera-network", cameraSource, "cameraGatewaySourceIp", &errors)
+    AssertContains("camera-network", cameraSource, "GatewayConfigUrl", &errors)
+    AssertContains("camera-network", cameraSource, "Gateway camera source discovery failed", &errors)
+} catch as e {
+    errors.Push("camera-network: contract threw - " . e.Message)
 }
 
 try {

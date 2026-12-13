@@ -10,6 +10,8 @@ RunFirewallManagerTests() {
     try {
         TestFirewallAddressScopeTreatsFullLengthPrefixesAsHostAddresses()
         TestFirewallAddressScopeKeepsSubnetBoundariesStrict()
+        TestGatewayConfigUrlAcceptsOnlyTrustedOrigins()
+        TestGatewayNetworkDocumentResponseIsValidatedBeforeApplyingScopes()
     } catch as err {
         LS_TestFail("Unhandled firewall-manager test exception: " . err.Message)
     }
@@ -21,6 +23,43 @@ RunFirewallManagerTests() {
 
     LS_TestOutput("FirewallManagerTests passed" . Chr(10))
     ExitApp(0)
+}
+
+TestGatewayConfigUrlAcceptsOnlyTrustedOrigins() {
+    normalized := LS_FirewallManager.NormalizeGatewayConfigUrl(" gateway.example:8443/ ")
+    LS_TestAssert(normalized = "https://gateway.example:8443", "Gateway origin normalization keeps HTTPS authority and removes the trailing slash")
+    for value in [
+        "http://gateway.example",
+        "https://user@gateway.example",
+        "https://gateway.example/path",
+        "https://gateway.example/?token=x",
+        "https://gateway.example:70000"
+    ] {
+        rejected := false
+        try LS_FirewallManager.NormalizeGatewayConfigUrl(value)
+        catch
+            rejected := true
+        LS_TestAssert(rejected, "Unsafe Gateway origin was accepted: " . value)
+    }
+}
+
+TestGatewayNetworkDocumentResponseIsValidatedBeforeApplyingScopes() {
+    capture := Map("exitCode", 0, "stdout", "LABSTATION_NETWORK_CONFIG_V1`n10.7.74.241/32`n10.7.74.242/32`n")
+    result := LS_FirewallManager.ParseGatewayScopesResponse(capture, addresses => true)
+    LS_TestAssert(result["rdp"] = "10.7.74.241/32", "Gateway response keeps the published RDP source")
+    LS_TestAssert(result["winrm"] = "10.7.74.242/32", "Gateway response keeps the published WinRM source")
+
+    for invalidCapture in [
+        Map("exitCode", 1, "stdout", ""),
+        Map("exitCode", 0, "stdout", "unexpected-marker`n10.7.74.241`n10.7.74.242"),
+        Map("exitCode", 0, "stdout", "LABSTATION_NETWORK_CONFIG_V1`n10.7.74.241/33`n10.7.74.242/32")
+    ] {
+        rejected := false
+        try LS_FirewallManager.ParseGatewayScopesResponse(invalidCapture, addresses => !InStr(addresses, "/33"))
+        catch
+            rejected := true
+        LS_TestAssert(rejected, "Invalid Gateway network document response was accepted")
+    }
 }
 
 TestFirewallAddressScopeTreatsFullLengthPrefixesAsHostAddresses() {

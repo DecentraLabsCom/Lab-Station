@@ -12,7 +12,7 @@
 class LS_WinRM {
     static DefaultGatewayUser := "LabGatewaySvc"
 
-    static Configure(user := "", &password := "") {
+    static Configure(user := "", &password := "", &fingerprint := "") {
         if (!LS_EnsureAdmin()) {
             return false
         }
@@ -42,12 +42,18 @@ class LS_WinRM {
             user := this.DefaultGatewayUser
         }
         localPassword := password && password != "" ? password : this.GeneratePassword()
-        script := this.BuildConfigureScript(user, localPassword)
-        capture := LS_RunPowerShellCapture(
-            script,
-            "Configure WinRM for Lab Gateway",
-            LAB_STATION_LONG_COMMAND_TIMEOUT_MS
-        )
+        script := this.BuildConfigureScript(user)
+        previousPasswordEnv := EnvGet("DECENTRALABS_SETUP_WINRM_PASSWORD")
+        EnvSet("DECENTRALABS_SETUP_WINRM_PASSWORD", localPassword)
+        try {
+            capture := LS_RunPowerShellCapture(
+                script,
+                "Configure WinRM for Lab Gateway",
+                LAB_STATION_LONG_COMMAND_TIMEOUT_MS
+            )
+        } finally {
+            EnvSet("DECENTRALABS_SETUP_WINRM_PASSWORD", previousPasswordEnv)
+        }
         exitCode := capture["exitCode"]
         firewallReady := LS_FirewallManager.ConfigureWinRmFirewall()
         status := exitCode = 0 && firewallReady ? this.GetStatus() : Map("ready", false)
@@ -55,6 +61,8 @@ class LS_WinRM {
             password := localPassword
             LS_LogInfo("WinRM configured for Lab Gateway user " . user)
             certificateInfo := Trim(capture["stdout"])
+            if RegExMatch(certificateInfo, "im)^WinRM certificate SHA-256 fingerprint: ([a-f0-9]{64})", &match)
+                fingerprint := match[1]
             if (certificateInfo != "")
                 LS_LogInfo(certificateInfo)
             return true
@@ -269,14 +277,16 @@ try { `$ntlmAuth = ConvertTo-BooleanValue ((Get-Item WSMan:\localhost\Service\Au
         }
     }
 
-    static BuildConfigureScript(user, password) {
+    static BuildConfigureScript(user, password := "") {
         escapedUser := this.EscapeForPSSingleQuote(user)
         escapedPassword := this.EscapeForPSSingleQuote(password)
         template := "
         (
 $ErrorActionPreference = 'Stop'
 $User = '__WINRM_USER__'
-$Password = '__WINRM_PASSWORD__'
+$Password = __WINRM_PASSWORD_VALUE__
+Remove-Item Env:\DECENTRALABS_SETUP_WINRM_PASSWORD -ErrorAction SilentlyContinue
+if (-not $Password) { throw 'WinRM provisioning password is missing' }
 
 function Set-WinRMConfigBool([string]$Path, [bool]$Value, [string]$WinRMPath, [string]$Key) {
     try {
@@ -510,7 +520,8 @@ SeDenyInteractiveLogonRight = __DENY_SIDS__
 }
         )"
         script := StrReplace(template, "__WINRM_USER__", escapedUser)
-        return StrReplace(script, "__WINRM_PASSWORD__", escapedPassword)
+        return StrReplace(script, "__WINRM_PASSWORD_VALUE__",
+            password = "" ? "$env:DECENTRALABS_SETUP_WINRM_PASSWORD" : "'" . escapedPassword . "'")
     }
 
     static EscapeForPSSingleQuote(value) {

@@ -31,6 +31,76 @@ function Get-PrivateAddress([string]$address) {
     throw 'Station and Gateway must use private IPv4 addresses.'
 }
 
+function Show-InputDialog([string]$prompt, [string]$title, [string]$default = '') {
+    if (-not [Environment]::UserInteractive) {
+        throw 'Supply --gateway-address for discovery, or --gateway-ip and --station-ip for manual setup.'
+    }
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    return [Microsoft.VisualBasic.Interaction]::InputBox($prompt, $title, $default)
+}
+
+function Get-GatewayCameraAddresses($options) {
+    $networkAccessKey = 'HKLM:\SOFTWARE\DecentraLabs\Lab Station\NetworkAccess'
+    $gatewayAddress = Get-Option $options 'gateway-address' ''
+    if (-not $gatewayAddress) {
+        try { $gatewayAddress = (Get-ItemProperty -LiteralPath $networkAccessKey -Name GatewayConfigUrl -ErrorAction Stop).GatewayConfigUrl }
+        catch { $gatewayAddress = '' }
+    }
+    if (-not $gatewayAddress) {
+        $gatewayAddress = Show-InputDialog `
+            'Enter the Lab Gateway HTTPS hostname or address. Leave blank to enter the source IP observed by this Station.' `
+            'Lab Gateway address'
+    }
+    if (-not $gatewayAddress) { return @{} }
+
+    try {
+        if ($gatewayAddress -notmatch '^https://') { $gatewayAddress = 'https://' + $gatewayAddress }
+        $gatewayUri = $null
+        if (-not [Uri]::TryCreate($gatewayAddress, [UriKind]::Absolute, [ref]$gatewayUri) -or
+            $gatewayUri.Scheme -ne 'https' -or $gatewayUri.Port -lt 1 -or $gatewayUri.Port -gt 65535 -or
+            $gatewayUri.UserInfo -or $gatewayUri.Query -or $gatewayUri.Fragment -or $gatewayUri.AbsolutePath -ne '/') {
+            throw 'Enter only a trusted Gateway HTTPS hostname or address, with an optional port and no path.'
+        }
+        $gatewayOrigin = $gatewayUri.GetLeftPart([UriPartial]::Authority).TrimEnd('/')
+        if (-not (Test-Path -LiteralPath $networkAccessKey)) {
+            New-Item -Path $networkAccessKey -Force | Out-Null
+        }
+        New-ItemProperty -LiteralPath $networkAccessKey -Name GatewayConfigUrl -Value $gatewayOrigin -PropertyType String -Force | Out-Null
+
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Add-Type -AssemblyName System.Net.Http
+        $handler = [Net.Http.HttpClientHandler]::new()
+        $handler.AllowAutoRedirect = $false
+        $client = [Net.Http.HttpClient]::new($handler)
+        $client.Timeout = [TimeSpan]::FromSeconds(5)
+        $client.MaxResponseContentBufferSize = 65536
+        try {
+            $response = $client.GetAsync($gatewayOrigin + '/.well-known/lab-station-network.json').GetAwaiter().GetResult()
+            try {
+                if (-not $response.IsSuccessStatusCode) { throw "Gateway returned HTTP $([int]$response.StatusCode)." }
+                $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                $document = ConvertFrom-Json -InputObject $body -ErrorAction Stop
+                if ($document.schemaVersion -ne 1 -or $document.networkMode -ne 'macvlan' -or
+                    $document.available -isnot [bool] -or -not $document.available -or
+                    $document.sourceAddressesAuthoritative -isnot [bool] -or -not $document.sourceAddressesAuthoritative) {
+                    throw 'Gateway did not publish authoritative Station network settings.'
+                }
+                return @{
+                    gateway = (Get-PrivateAddress ([string]$document.cameraGatewaySourceIp))
+                    observedStation = [string]$document.observedStationIp
+                }
+            } finally {
+                $response.Dispose()
+            }
+        } finally {
+            $client.Dispose()
+            $handler.Dispose()
+        }
+    } catch {
+        return @{ error = $_.Exception.Message }
+    }
+}
+
 function Get-Binary([string]$path, [string]$name) {
     if ($path -notmatch '^[a-zA-Z]:[\\/]' -or $path -match '["\r\n]') { throw "Pass the absolute local path for $name." }
     $item = Get-Item -LiteralPath $path
@@ -76,7 +146,7 @@ function New-Password {
     return [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
 }
 
-function Quote-MediaArgument([string]$value) {
+function ConvertTo-MediaArgument([string]$value) {
     # MediaMTX parses hook commands using POSIX shell quoting on Windows too.
     return "'" + $value.Replace("'", "'\''") + "'"
 }
@@ -112,7 +182,7 @@ function Write-CameraConfiguration($dir, $id, $device, $station, $gateway, $port
         '-an -filter_threads 1 -vf "{2}" -c:v libx264 -threads 2 -profile:v baseline -pix_fmt yuv420p ' +
         '-preset ultrafast -tune zerolatency -g {3} -b:v {4}k -maxrate {4}k -bufsize {4}k ' +
         '-rtsp_transport tcp -f rtsp rtsp://capture:{5}@127.0.0.1:{6}/{7}') -f
-        (Quote-MediaArgument (Join-Path $dir 'ffmpeg.exe')), (Quote-MediaArgument ("video=$device")),
+        (ConvertTo-MediaArgument (Join-Path $dir 'ffmpeg.exe')), (ConvertTo-MediaArgument ("video=$device")),
         $filter, (2 * $fps), $kbps, $publisher, $port, $route
     $paths = [ordered]@{
         $route = @{
@@ -129,10 +199,10 @@ function Write-CameraConfiguration($dir, $id, $device, $station, $gateway, $port
 function Write-IPCameraConfiguration($dir, $id, $station, $gateway, $port, $low, $high, [string]$fingerprint) {
     $paths = [ordered]@{}
     $profiles = [ordered]@{ low = $low; high = $high }
-    foreach ($profile in $profiles.Keys) {
-        if ($profiles[$profile]) {
-            $paths["cam-$id-$profile"] = @{
-                source = $profiles[$profile].url
+    foreach ($profileName in $profiles.Keys) {
+        if ($profiles[$profileName]) {
+            $paths["cam-$id-$profileName"] = @{
+                source = $profiles[$profileName].url
                 sourceFingerprint = $fingerprint.ToLowerInvariant()
                 sourceOnDemand = $true
                 sourceOnDemandStartTimeout = '4s'
@@ -238,8 +308,8 @@ function Get-CameraCatalog([string]$cameraRoot = $root) {
         if ($profiles -contains 'low' -and ($profiles | Select-Object -Unique).Count -eq $profiles.Count) {
             if ($cameras.Count -ge 64) { throw 'Camera inventory exceeds the supported limit.' }
             $ordered = @()
-            foreach ($profile in @('low', 'high')) {
-                if ($profiles -contains $profile) { $ordered += $profile }
+            foreach ($profileName in @('low', 'high')) {
+                if ($profiles -contains $profileName) { $ordered += $profileName }
             }
             $cameras += @{ id = $entry.Name; profiles = $ordered }
         }
@@ -271,9 +341,9 @@ try {
         $offset = 1
         $allowed = @('ffmpeg')
     } elseif ($ipMode) {
-        $allowed = @('source-file', 'high-source-file', 'source-fingerprint', 'station-ip', 'gateway-ip', 'mediamtx', 'port')
+        $allowed = @('source-file', 'high-source-file', 'source-fingerprint', 'station-ip', 'gateway-ip', 'gateway-address', 'mediamtx', 'port')
     } elseif ($action -eq 'configure') {
-        $allowed = @('device', 'station-ip', 'gateway-ip', 'mediamtx', 'ffmpeg', 'port', 'width', 'height', 'fps', 'kbps')
+        $allowed = @('device', 'station-ip', 'gateway-ip', 'gateway-address', 'mediamtx', 'ffmpeg', 'port', 'width', 'height', 'fps', 'kbps')
     }
     for ($i = $offset; $i -lt $CameraArguments.Count; $i++) {
         if ($CameraArguments[$i] -notmatch '^--([a-z-]+)=(.+)$' -or $Matches[1] -notin $allowed -or $options.ContainsKey($Matches[1])) {
@@ -331,8 +401,33 @@ try {
         }
         exit 0
     }
-    $station = Get-PrivateAddress (Get-Option $options 'station-ip' '')
-    $gateway = Get-PrivateAddress (Get-Option $options 'gateway-ip' '')
+    $station = Get-Option $options 'station-ip' ''
+    $gateway = Get-Option $options 'gateway-ip' ''
+    if (-not $gateway) {
+        $discovered = Get-GatewayCameraAddresses $options
+        $gateway = $discovered.gateway
+        if (-not $gateway) {
+            $prompt = 'Enter the private IPv4 source address that this Station sees for the Gateway camera relay.'
+            if ($discovered.error) { $prompt = "Gateway camera source discovery failed ($($discovered.error)). $prompt" }
+            $gateway = Show-InputDialog $prompt 'Gateway camera source IP'
+        }
+        if (-not $station -and $discovered.observedStation) {
+            try {
+                $candidate = Get-PrivateAddress $discovered.observedStation
+                if ($candidate -ne $gateway -and
+                    (Get-NetIPAddress -IPAddress $candidate -AddressFamily IPv4 -AddressState Preferred -ErrorAction SilentlyContinue)) {
+                    $station = $candidate
+                }
+            } catch {
+                # Keep the manual prompt if the observed address is invalid.
+            }
+        }
+    }
+    $gateway = Get-PrivateAddress $gateway
+    if (-not $station) {
+        $station = Show-InputDialog 'Enter the private IPv4 address of this Station that the Gateway camera relay can reach.' 'Station camera address'
+    }
+    $station = Get-PrivateAddress $station
     if ($station -eq $gateway) { throw 'Station and Gateway addresses must differ.' }
     if (-not (Get-NetIPAddress -IPAddress $station -AddressFamily IPv4 -ErrorAction SilentlyContinue)) {
         throw 'Station address is not assigned to a local interface.'

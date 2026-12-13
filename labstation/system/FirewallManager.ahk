@@ -12,34 +12,69 @@ class LS_FirewallManager {
     static RegistryKey := "HKLM\SOFTWARE\DecentraLabs\Lab Station\NetworkAccess"
     static RdpValue := "RdpRemoteAddresses"
     static WinRmValue := "WinRmRemoteAddresses"
+    static GatewayConfigUrlValue := "GatewayConfigUrl"
 
-    static ConfigureGatewayScopes() {
+    static ConfigureGatewayScopes(knownGateway := "") {
         if (!LS_EnsureAdmin())
             return false
 
-        rdpDefault := this.ReadConfiguredAddresses(this.RdpValue)
-        winrmDefault := this.ReadConfiguredAddresses(this.WinRmValue)
-        rdpInput := InputBox(
-            "Enter the source IP address(es) or CIDR subnet(s) that Windows sees for Guacamole/guacd RDP traffic. Use commas between entries. Do not enter the browser user's IP.",
-            "Gateway firewall scope - RDP",
+        gatewayAddress := knownGateway != "" ? {Result: "OK", Value: knownGateway} : InputBox(
+            "Enter the Lab Gateway HTTPS address or hostname reachable from this Station. Lab Station will read its published network settings automatically. Leave it blank to enter source addresses manually.",
+            "Lab Gateway address",
             "w700 h190",
-            rdpDefault
+            this.ReadConfiguredAddresses(this.GatewayConfigUrlValue)
         )
-        if (rdpInput.Result != "OK")
+        if (gatewayAddress.Result != "OK")
             return false
+        gatewayConfigUrl := ""
+        autoRdp := ""
+        autoWinRm := ""
+        if (gatewayAddress.Result = "OK" && Trim(gatewayAddress.Value) != "") {
+            try {
+                gatewayConfigUrl := this.NormalizeGatewayConfigUrl(gatewayAddress.Value)
+                RegWrite(gatewayConfigUrl, "REG_SZ", this.RegistryKey, this.GatewayConfigUrlValue)
+                scopes := this.FetchGatewayScopes(gatewayConfigUrl)
+                autoRdp := scopes["rdp"]
+                autoWinRm := scopes["winrm"]
+                LS_LogInfo("Loaded authoritative Station firewall sources from Lab Gateway")
+            } catch as e {
+                LS_LogWarning("Lab Gateway network settings were unavailable or untrusted; asking for firewall source addresses: " . e.Message)
+                autoRdp := ""
+                autoWinRm := ""
+            }
+        } else {
+            try RegDelete(this.RegistryKey, this.GatewayConfigUrlValue)
+        }
 
-        winrmInput := InputBox(
-            "Enter the source IP address(es) or CIDR subnet(s) that Windows sees for Lab Gateway WinRM management traffic. Use commas between entries.",
-            "Gateway firewall scope - WinRM",
-            "w700 h190",
-            winrmDefault
-        )
-        if (winrmInput.Result != "OK")
-            return false
+        rdpValue := autoRdp
+        if (rdpValue = "") {
+            rdpInput := InputBox(
+                "Enter the source IP address(es) or CIDR subnet(s) that Windows sees for Guacamole/guacd RDP traffic. Use commas between entries. Do not enter the browser user's IP.",
+                "Gateway firewall scope - RDP",
+                "w700 h190",
+                this.ReadConfiguredAddresses(this.RdpValue)
+            )
+            if (rdpInput.Result != "OK")
+                return false
+            rdpValue := rdpInput.Value
+        }
+
+        winrmValue := autoWinRm
+        if (winrmValue = "") {
+            winrmInput := InputBox(
+                "Enter the source IP address(es) or CIDR subnet(s) that Windows sees for Lab Gateway WinRM management traffic. Use commas between entries.",
+                "Gateway firewall scope - WinRM",
+                "w700 h190",
+                this.ReadConfiguredAddresses(this.WinRmValue)
+            )
+            if (winrmInput.Result != "OK")
+                return false
+            winrmValue := winrmInput.Value
+        }
 
         try {
-            rdpAddresses := this.NormalizeAddressList(rdpInput.Value)
-            winrmAddresses := this.NormalizeAddressList(winrmInput.Value)
+            rdpAddresses := this.NormalizeAddressList(rdpValue)
+            winrmAddresses := this.NormalizeAddressList(winrmValue)
         } catch as e {
             MsgBox(e.Message, "Invalid Gateway firewall scope", "OK Iconx")
             return false
@@ -53,6 +88,8 @@ class LS_FirewallManager {
         try {
             RegWrite(rdpAddresses, "REG_SZ", this.RegistryKey, this.RdpValue)
             RegWrite(winrmAddresses, "REG_SZ", this.RegistryKey, this.WinRmValue)
+            if (autoRdp != "" && autoWinRm != "")
+                LS_LogInfo("Automatically applied Gateway-published firewall sources: RDP=" . rdpAddresses . "; WinRM=" . winrmAddresses)
         } catch as e {
             LS_LogError("Unable to save Gateway firewall scopes: " . e.Message)
             return false
@@ -63,6 +100,53 @@ class LS_FirewallManager {
         if (!rdpReady || !winrmReady)
             LS_LogError("Gateway firewall scope setup was incomplete; do not enable remote access until both rules are ready")
         return rdpReady && winrmReady
+    }
+
+    static NormalizeGatewayConfigUrl(address) {
+        address := Trim(address)
+        if (!RegExMatch(address, "i)^https://"))
+            address := "https://" . address
+        if (!RegExMatch(address, "i)^https://(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?/?$"))
+            throw Error("Enter only a Gateway HTTPS hostname or IP address, with an optional port and no path.")
+        if (RegExMatch(address, ":([0-9]{1,5})/?$", &portMatch)
+            && (Integer(portMatch[1]) < 1 || Integer(portMatch[1]) > 65535))
+            throw Error("Gateway HTTPS port must be between 1 and 65535.")
+        return RTrim(address, "/")
+    }
+
+    static FetchGatewayScopes(gatewayUrl) {
+        quotedUrl := StrReplace(gatewayUrl, "'", "''")
+        script := ""
+            . "`$ErrorActionPreference = 'Stop'`n"
+            . "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12`n"
+            . "`$base = [Uri]::new('" . quotedUrl . "', [UriKind]::Absolute)`n"
+            . "if (`$base.Scheme -ne 'https' -or `$base.UserInfo -ne '' -or `$base.Query -ne '' -or `$base.Fragment -ne '' -or `$base.AbsolutePath -ne '/') { throw 'Enter only a trusted Gateway HTTPS host or address.' }`n"
+            . "`$uri = `$base.GetLeftPart([UriPartial]::Authority) + '/.well-known/lab-station-network.json'`n"
+            . "`$doc = Invoke-RestMethod -Method Get -Uri `$uri -TimeoutSec 5 -MaximumRedirection 0`n"
+            . "if (`$doc.schemaVersion -ne 1 -or `$doc.available -ne `$true -or `$doc.sourceAddressesAuthoritative -ne `$true -or `$doc.networkMode -ne 'macvlan') { throw 'Gateway has no authoritative Station network settings.' }`n"
+            . "`$rdp = @(`$doc.windows.rdpFirewallSources | ForEach-Object { [string]`$_ }) -join ','`n"
+            . "`$winrm = @(`$doc.windows.winrmFirewallSources | ForEach-Object { [string]`$_ }) -join ','`n"
+            . "if ([string]::IsNullOrWhiteSpace(`$rdp) -or [string]::IsNullOrWhiteSpace(`$winrm)) { throw 'Gateway Station firewall sources are incomplete.' }`n"
+            . "Write-Output 'LABSTATION_NETWORK_CONFIG_V1'`n"
+            . "Write-Output `$rdp`n"
+            . "Write-Output `$winrm`n"
+        capture := LS_RunPowerShellCapture(script, "Read trusted Lab Gateway Station network settings", 10000)
+        return this.ParseGatewayScopesResponse(capture)
+    }
+
+    static ParseGatewayScopesResponse(capture, validateAddressList := "") {
+        if (capture["exitCode"] != 0)
+            throw Error("HTTPS discovery failed or the Gateway certificate could not be verified.")
+        lines := StrSplit(StrReplace(Trim(capture["stdout"]), "`r", ""), "`n")
+        if (lines.Length < 3 || lines[1] != "LABSTATION_NETWORK_CONFIG_V1")
+            throw Error("Gateway returned an invalid Station network document.")
+        rdp := this.NormalizeAddressList(lines[2])
+        winrm := this.NormalizeAddressList(lines[3])
+        rdpValid := validateAddressList = "" ? this.ValidateAddressList(rdp) : validateAddressList.Call(rdp)
+        winrmValid := validateAddressList = "" ? this.ValidateAddressList(winrm) : validateAddressList.Call(winrm)
+        if (!rdpValid || !winrmValid)
+            throw Error("Gateway returned an invalid firewall source address.")
+        return Map("rdp", rdp, "winrm", winrm)
     }
 
     static ConfigureRdpFirewall() {

@@ -12,13 +12,19 @@
 #Include ..\system\ServiceManager.ahk
 #Include ..\system\RemoteAppWorkspaceStore.ahk
 #Include ..\diagnostics\Status.ahk
+#Include WinRMEnrollment.ahk
 
 LS_RunSetupWizard() {
     if (!LS_EnsureAdmin()) {
         return false
     }
     LS_LogInfo("Setup wizard started")
-    mode := LS_WizardSelectMode()
+    enrollment := LS_WinRMEnrollment.Prompt()
+    if (enrollment == false)
+        return false
+    profile := IsObject(enrollment) ? enrollment["profile"] : ""
+    mode := profile = "dedicated" || profile = "server" ? "server"
+        : profile = "hybrid" ? "hybrid" : LS_WizardSelectMode()
     if (mode = "") {
         LS_LogInfo("Setup wizard cancelled before profile selection")
         return false
@@ -34,12 +40,12 @@ LS_RunSetupWizard() {
         return false
     }
     LS_LogInfo("Setup wizard profile selected: " . mode)
-    if (!LS_FirewallManager.ConfigureGatewayScopes()) {
+    if (!LS_FirewallManager.ConfigureGatewayScopes(IsObject(enrollment) ? enrollment["origin"] : "")) {
         LS_LogError("Setup wizard stopped because the Gateway firewall scopes were not configured")
         MsgBox "The station requires explicit Gateway source IP addresses for RDP and WinRM before setup can continue.", "Lab Station Setup", "OK Iconx"
         return false
     }
-    steps := mode = "server" ? LS_WizardServerSteps() : LS_WizardHybridSteps()
+    steps := mode = "server" ? LS_WizardServerSteps(enrollment) : LS_WizardHybridSteps(enrollment)
 
     for step in steps {
         label := step["label"]
@@ -153,28 +159,28 @@ LS_WizardSaveProfile(mode) {
     }
 }
 
-LS_WizardServerSteps() {
+LS_WizardServerSteps(enrollment := "") {
     return [
         Map("label", "Create/configure LABUSER + scoped RDP + RemoteApp restrictions (no autologon)", "action", (*) => LS_WizardAccountServer()),
         Map("label", "Remove legacy AppControl autostart; launch it from the Gateway Remote App connection", "action", (*) => LS_WizardClearLegacyAppControlAutostart()),
         Map("label", "Place AppControl in the remote-app launcher directory", "action", (*) => LS_WizardEnsureRemoteAppLauncher()),
         Map("label", "Create protected RemoteApp workspace configuration store", "action", (*) => LS_RemoteAppWorkspaceStore.Ensure()),
         Map("label", "Enable RemoteApp (fAllowUnlistedRemotePrograms)", "action", (*) => LS_RegistryManager.SetRemoteAppPolicy()),
-        Map("label", "Configure WinRM for Lab Gateway", "action", (*) => LS_WizardWinRM()),
+        Map("label", "Configure WinRM for Lab Gateway", "action", (*) => LS_WizardWinRM(enrollment)),
         Map("label", "Configure Wake-on-LAN", "action", (*) => LS_WakeOnLan.Configure()),
         Map("label", "Install/start background service", "action", (*) => LS_WizardService()),
         Map("label", "Export diagnostics report", "action", (*) => LS_WizardDiagnostics())
     ]
 }
 
-LS_WizardHybridSteps() {
+LS_WizardHybridSteps(enrollment := "") {
     return [
         Map("label", "Create/update LABUSER + scoped RDP (no autologon)", "action", (*) => LS_WizardAccountHybrid()),
         Map("label", "Remove legacy AppControl autostart; launch it from the Gateway Remote App connection", "action", (*) => LS_WizardClearLegacyAppControlAutostart()),
         Map("label", "Place AppControl in the remote-app launcher directory", "action", (*) => LS_WizardEnsureRemoteAppLauncher()),
         Map("label", "Create protected RemoteApp workspace configuration store", "action", (*) => LS_RemoteAppWorkspaceStore.Ensure()),
         Map("label", "Enable RemoteApp (fAllowUnlistedRemotePrograms)", "action", (*) => LS_RegistryManager.SetRemoteAppPolicy()),
-        Map("label", "Configure WinRM for Lab Gateway", "action", (*) => LS_WizardWinRM()),
+        Map("label", "Configure WinRM for Lab Gateway", "action", (*) => LS_WizardWinRM(enrollment)),
         Map("label", "Configure Wake-on-LAN", "action", (*) => LS_WakeOnLan.Configure()),
         Map("label", "Install/start background service", "action", (*) => LS_WizardService()),
         Map("label", "Export diagnostics report", "action", (*) => LS_WizardDiagnostics())
@@ -220,9 +226,26 @@ LS_WizardShowAccountInfo(password) {
     MsgBox text, "Lab Station", "OK Iconi"
 }
 
-LS_WizardWinRM() {
-    pass := ""
-    if (LS_WinRM.Configure("", &pass)) {
+LS_WizardWinRM(enrollment := "") {
+    pass := IsObject(enrollment) ? LS_WinRMEnrollment.GeneratePassword() : ""
+    if (LS_WinRM.Configure("", &pass, &fingerprint)) {
+        if IsObject(enrollment) {
+            try {
+                if (fingerprint = "")
+                    throw Error("Windows did not report the WinRM certificate fingerprint.")
+                result := LS_WinRMEnrollment.Request(enrollment, pass, fingerprint)
+                if (!result.Get("saved", false))
+                    throw Error("Lab Gateway did not confirm the credential was saved.")
+                instructions := result.Get("reloadRequired", false) ? "Reload the host inventory in Lab Manager.`n`n" : ""
+                MsgBox(instructions . "Confirm this WinRM certificate in Lab Manager:`n`nSHA-256 " . fingerprint,
+                    "WinRM enrollment", "OK Iconi")
+                return true
+            } catch as error {
+                if (MsgBox(error.Message . "`n`nShow the locally configured credential for manual recovery?",
+                        "WinRM enrollment", "YesNo Icon!") != "Yes")
+                    return false
+            }
+        }
         text := "WinRM is ready for Lab Gateway operations." . "`n`n"
         text .= "User: .\" . LS_WinRM.DefaultGatewayUser . "`n"
         text .= "Password: " . pass . "`n`n"

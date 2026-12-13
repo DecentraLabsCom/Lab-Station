@@ -46,12 +46,19 @@ Set-Location 'C:\LabStation\Lab Station'
 .\LabStation.exe setup
 ```
 
-The wizard guides profile selection and station configuration. Before it
-continues, it asks for the source addresses Windows sees for Guacamole/`guacd`
-RDP traffic and Lab Gateway WinRM traffic, then applies those firewall scopes.
-See [Windows security hardening](docs/windows-security-hardening.md) for how to
-choose the source addresses and for the dedicated-profile restrictions. For a
-source checkout or compiled development build, use
+The wizard guides profile selection and station configuration. It first asks
+for an optional Windows enrollment code from **Lab Manager → Lab Station Ops**.
+The code supplies the HTTPS address and registered profile and returns the
+generated WinRM credential to Lab Gateway without copying a password. Confirm
+the WinRM certificate fingerprint in Lab Manager after setup. For manual
+installation, leave the code blank. The wizard asks for the Lab Gateway HTTPS
+address and reads its trusted network document when
+available; if discovery is unavailable or the published sources are not
+authoritative, it asks for the source addresses Windows sees for
+Guacamole/`guacd` RDP and Gateway WinRM traffic. See
+[Windows security hardening](docs/windows-security-hardening.md) for source
+address fallback guidance and dedicated-profile restrictions. For a source
+checkout or compiled development build, use
 [Development, build and verification](docs/development.md).
 
 Useful status checks from the installed directory:
